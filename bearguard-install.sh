@@ -3,7 +3,7 @@
 # straight from the OpenWrt console.
 #
 #   wget -qO- https://raw.githubusercontent.com/Medvedolog/luci-app-podkop-bearguard/main/bearguard-install.sh | sh
-#   (pin a version: ... | sh -s -- --version 0.19.24-1)
+#   (pin a version: ... | sh -s -- --version 0.20.2-r3)
 #
 # OpenWrt 25.12+ (apk) gets the .apk asset, OpenWrt 24.10 and older (opkg)
 # the _all.ipk. The BearGuard package is architecture-independent; the same
@@ -28,7 +28,7 @@ HWELP_MODE=ask
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --version) TAG="${2:-}"; shift 2 ;;
+        --version) [ -n "${2:-}" ] && [ "${2#-}" = "$2" ] || { echo "Missing release tag for --version" >&2; exit 2; }; TAG="$2"; shift 2 ;;
         --version=*) TAG="${1#*=}"; shift ;;
         --with-hwelp) HWELP_MODE=force; shift ;;
         --no-hwelp) HWELP_MODE=no; shift ;;

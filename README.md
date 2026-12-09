@@ -1,10 +1,10 @@
 <div align="center">
 
-# 🐻 Podkop BearGuard 0.19.24
+# 🐻 Podkop BearGuard 0.20.2-r3
 
 **LuCI-комплекс для управления podkop_bot, Podkop/Forkop, Tailscale/tsnet, WARP, аварийным транспортом и диагностикой OpenWrt**
 
-`Podkop BearGuard` · package: `luci-app-podkop-bot` · `0.19.24` · OpenWrt · LuCI · opkg / apk
+`Podkop BearGuard` · package: `luci-app-podkop-bot` · `0.20.2-r3` · OpenWrt · LuCI · opkg / apk
 
 [![Release](https://img.shields.io/github/v/release/Medvedolog/luci-app-podkop-bearguard?style=flat-square&label=release&color=0969da)](https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/Medvedolog/luci-app-podkop-bearguard/ci.yml?branch=main&style=flat-square&label=build)](https://github.com/Medvedolog/luci-app-podkop-bearguard/actions/workflows/ci.yml)
@@ -19,11 +19,15 @@
 
 </div>
 
-<!-- experimental-release-status -->
-> **Тестовый pre-release BearGuard 0.20.1-r1** для Forkop 2.0 и Podkop Experimental v0.8.13: [скачать APK/IPK](https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/tag/0.20.1-r1) · [исходники тестовой ветки](https://github.com/Medvedolog/luci-app-podkop-bearguard/tree/claude/funny-pascal-1kzrka). Сборка [CI #43290977819](https://github.com/Medvedolog/luci-app-podkop-bearguard/actions/runs/43290977819) прошла успешно, тег закреплён за `ff410fe37`, вложены 11 пакетов. Исправлены управление Mixed Proxy с откатом, фильтры и вложенный URLTest, защита Clash API, совместимость с Experimental 0.8.13; Tailscale проверяет возможности ядра. **Реальные испытания AX6000 не завершены.** `main` и `releases/latest` по-прежнему относятся к стабильной 0.19.24-1.
-
-
 ---
+
+> **[BearGuard 0.20.2-r3](https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/tag/0.20.2-r3)** — текущий стабильный пакет. Доступен через «Обновление» в LuCI и через `bearguard-install.sh`. Включает исправления для Forkop 2 и Podkop Experimental, определение состояния движка и защиту диагностического архива. Результаты CI не заменяют проверку на роутере.
+
+### Как проверяется sing-box
+
+- **Podkop Experimental** ([отдельный репозиторий](https://github.com/podkop-net/podkop-experimental/releases/latest); в 0.8.24 используется Podkop Engine r30): sing-box работает внутри `podkop daemon`. Отдельного процесса не должно быть; состояние читается у самого Podkop через `ubus`. Автозапуск Podkop и готовность движка показываются отдельно.
+- **Обычный Podkop 0.7 и отдельный [Podkop Engine](https://github.com/podkop-net/podkop-engine/blob/v1.14.4-r28/openwrt/podkop-engine/files/sing-box.init):** sing-box всё ещё отдельная служба. Статус берётся у её экземпляра OpenWrt, а не у службы `podkop-engine`, которая только следит за сбоями.
+- «Статус неизвестен» означает, что ответ о состоянии получить не удалось. Это не повод перезапускать Podkop. Доступность прокси и Telegram проверяется отдельно от состояния движка.
 
 ## Что это такое
 
@@ -43,7 +47,7 @@ BearGuard помогает установить, восстановить и о�
 
 - установка, восстановление, обновление и удаление `podkop_bot`;
 - настройка Telegram-бота и проверка токена;
-- автоматическое определение Podkop (включая Podkop 0.8 experimental — пакет `podkop-exp`), Podkop Plus, Forkop, Forkop X и NetShift;
+- автоматическое определение Podkop (включая Podkop 0.8 experimental — пакет `podkop-exp`), Podkop Plus, Forkop 1.x и Forkop 2, Forkop X и NetShift;
 - выбор пути к Telegram и GitHub через прямое соединение или прокси;
 - диагностика активных маршрутов, выходного IP, страны, провайдера и задержек;
 - проверка доступности популярных служб через выбранный маршрут;
@@ -231,19 +235,23 @@ Bearhole не ведёт отдельный список прокси. Он со
 
 ## Установка
 
-В консоли OpenWrt (SSH).
+**Через веб:** в BearGuard откройте **Обновление → Обновить веб-интерфейс**. Если BearGuard ещё не установлен или старая версия не показывает обновление для той же базовой версии, скачайте APK/IPK ниже и в LuCI откройте **Система → Программное обеспечение → Загрузить пакет**.
+
+Проверка релизов Podkop Experimental использует [его GitHub](https://github.com/podkop-net/podkop-experimental/releases/latest). Установленный пакет можно обновить в LuCI. Если установщик просит удалить конфликтующие пакеты или Experimental установлен вручную, используйте инструкции проекта по SSH.
+
+**Через SSH:**
 
 **OpenWrt 25.12 и новее (apk):**
 
 ```sh
-wget -O /tmp/bearguard.apk https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/download/0.19.24-1/luci-app-podkop-bot-0.19.24-r1.apk
+wget -O /tmp/bearguard.apk https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/download/0.20.2-r3/luci-app-podkop-bot-0.20.2-r3.apk
 apk update && apk add --allow-untrusted /tmp/bearguard.apk
 ```
 
 **OpenWrt 24.10 и старее (opkg):**
 
 ```sh
-wget -O /tmp/bearguard.ipk https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/download/0.19.24-1/luci-app-podkop-bot_0.19.24-r1_all.ipk
+wget -O /tmp/bearguard.ipk https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/download/0.20.2-r3/luci-app-podkop-bot_0.20.2-r3_all.ipk
 opkg update && opkg install /tmp/bearguard.ipk
 ```
 
@@ -274,6 +282,8 @@ wget -qO- https://raw.githubusercontent.com/Medvedolog/luci-app-podkop-bearguard
 Приложение распознаёт несколько вариантов семейства Podkop и учитывает различия между их конфигурациями. Часть возможностей зависит от конкретного форка и версии sing-box. Для встроенного Tailscale/tsnet требуется сборка sing-box с соответствующей поддержкой.
 
 Функции, которых нет в установленной версии Podkop/Forkop или sing-box, должны отображаться как недоступные, а не включаться принудительно.
+
+Forkop 2.0 (`config_version` 2.x) поддерживается с 0.20.0. Mixed-прокси секции в нём — отдельный «Сервер» (`protocol=mixed`, маршрут в секцию): «Транспорт», «Порт tier1» и мастер настройки читают и создают такой сервер, ручные ссылки — дочерние `connection_link`, а группа секции в Clash API называется её меткой. Forkop 1.x работает как раньше.
 
 ## Связанные проекты
 

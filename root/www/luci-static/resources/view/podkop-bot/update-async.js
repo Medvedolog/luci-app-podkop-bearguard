@@ -103,7 +103,7 @@ return base.constructor.extend({
 			var recheck=E('button',{'class':'cbi-button','style':'display:inline-flex;align-items:center;','click':function(){dom.content(holder,E('div',{'class':'cbi-section','style':'max-width:760px;margin-top:1em;'},[E('h3',{},_('Podkop')),dot('grey',_('Проверка…'))]));self.fillPodkop(holder,'true');}},_('Проверить версию'));
 			var inner;
 			if(!d||!d.ok||d.available===false){
-				inner=[E('h3',{'style':'margin-top:0;'},_('Podkop')),dot('grey',_('Не удалось проверить (GitHub недоступен напрямую и через прокси).')),(d&&d.releases_url)?E('div',{'style':'margin-top:.5em;'},[E('a',{'href':d.releases_url,'target':'_blank','rel':'noopener'},_('Открыть релизы'))]):E('span',{}),recheck];
+				inner=[E('h3',{'style':'margin-top:0;'},_('Podkop')),dot('grey',(d&&d.reason==='unknown_provider'?_('Не удалось определить установленный Podkop.'):_('Не удалось проверить (GitHub недоступен напрямую и через прокси).'))),(d&&d.releases_url)?E('div',{'style':'margin-top:.5em;'},[E('a',{'href':d.releases_url,'target':'_blank','rel':'noopener'},_('Открыть релизы'))]):E('span',{}),recheck];
 			}else{
 				var upd=d.update_available;
 				inner=[E('h3',{'style':'margin-top:0;'},d.name||'Podkop'),
@@ -111,8 +111,9 @@ return base.constructor.extend({
 					E('div',{'class':'pb-row pb-row--plain'},[E('span',{'class':'pb-row-label'},_('Установлено')),E('span',{'class':'pb-row-val'},d.current||'—')]),
 					E('div',{'class':'pb-row pb-row--plain'},[E('span',{'class':'pb-row-label'},_('В репозитории')),E('span',{'class':'pb-row-val'},[upd?dot('yellow',(d.latest||'—')+_(' — доступно')):dot('green',(d.latest||'—')+_(' — актуально'))])]),
 					E('div',{'class':'pb-row pb-row--plain'},[E('span',{'class':'pb-row-label'},_('Проверено через')),E('span',{'class':'pb-row-val'},d.via==='socks'?_('прокси SOCKS'):(d.via==='direct'?_('напрямую'):'—'))]),
-					E('p',{'style':'color:#888;font-size:88%;margin:.5em 0 0;'},_('Проверка сети, загрузка установщика и само обновление выполняются на роутере в фоне. Потеря страницы LuCI не прерывает процесс.')),
+					E('p',{'style':'color:#888;font-size:88%;margin:.5em 0 0;'},(d.variant==='podkop-exp'?_('Установщик Experimental сам проверяет место и конфликты. Удаление других пакетов не подтверждается.'):_('Проверка сети, загрузка установщика и само обновление выполняются на роутере в фоне. Потеря страницы LuCI не прерывает процесс.'))),
 					(function(){
+						if(d.variant==='podkop-exp'&&!d.current)return E('div',{},[E('a',{'class':'cbi-button','href':d.releases_url,'target':'_blank','rel':'noopener'},_('Релизы Experimental')),recheck,E('p',{},_('Для ручной установки обновление выполняется через SSH.'))]);
 						var pkStatus=E('span',{}),pkLog=E('pre',{'class':'pb-mono','style':'display:none;max-width:760px;max-height:260px;overflow:auto;background:var(--background-color-high,var(--background-color,var(--background,rgba(30,30,30,.96))));padding:.6em;border-radius:6px;white-space:pre-wrap;font-size:80%;margin-top:.5em;'}),pkNodes={status:pkStatus,log:pkLog},name=d.name||'Podkop',cls=upd?'cbi-button cbi-button-action':'cbi-button';
 						var btn=E('button',{'class':cls,'style':'display:inline-flex;align-items:center;','click':ui.createHandlerFn(self,function(){
 							if(!confirm(_('Запустить обновление Podkop? Установщик будет скачан и выполнен от root. Туннель может кратко прерваться.')))return;

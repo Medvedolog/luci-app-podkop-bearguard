@@ -1,0 +1,54 @@
+name: Promote verified BearGuard 0.20.3-r1
+on:
+  push:
+    branches: [publish/0.20.3-r1]
+    paths: [".github/workflows/publish-0.20.3-r1.yml"]
+permissions:
+  contents: read
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE_SHA: e1994dfe3bba73e36ddbf6a4b4103e568bede8be
+      CI_RUN: '49408218621'
+    steps:
+      - name: Require this exact candidate and all OpenWrt CI checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          for n in {1..71}; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN")
+            jq -e --arg sha "$CANDIDATE_SHA" '.head_sha == $sha and .head_branch == "release/0.20.3-r1"' <<<"$result"
+            if [[ $(jq -r '.status' <<<"$result") == completed ]]; then
+              jq -e '.conclusion == "success"' <<<"$result"
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN/jobs" --jq '.jobs[] | [.name,.conclusion] | @tsv'
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN/jobs" | jq -e 'any(.jobs[]; .name == "Install on real OpenWrt userspace" and .conclusion == "success")'
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "Candidate CI did not finish in time"; exit 1
+      - name: Tag verified commit and dispatch the existing signed release pipeline
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag='0.20.3-r1'
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it."
+            exit 1
+          fi
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha 2>/dev/null || true)
+          if [[ -z "$existing" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST -f "ref=refs/tags/$tag" -f "sha=$CANDIDATE_SHA" --jq .ref
+          else
+            [[ "$existing" == "$CANDIDATE_SHA" ]]
+          fi
+          # Ref creation with GITHUB_TOKEN does not start workflows; a
+          # workflow_dispatch is the documented exception. The original
+          # CI still rebuilds, verifies, signs and checks latest/download.
+          gh workflow run ci.yml -R "$GITHUB_REPOSITORY" --ref "$tag"

@@ -42,13 +42,15 @@ jobs:
             echo "Release already exists; refusing to replace it."
             exit 1
           fi
-          existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha 2>/dev/null || true)
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag")
+          existing=$(jq -er --arg ref "refs/tags/$tag" '[.[] | select(.ref == $ref)] | if length == 0 then "" elif length == 1 and .[0].object.type == "commit" then .[0].object.sha else error("unexpected release ref") end' <<<"$refs")
+          echo "Exact existing commit: ${existing:-none}"
           if [[ -z "$existing" ]]; then
             gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST -f "ref=refs/tags/$tag" -f "sha=$CANDIDATE_SHA" --jq .ref
           else
-            [[ "$existing" == "$CANDIDATE_SHA" ]]
+            [[ "$existing" == "$CANDIDATE_SHA" ]] || { echo "Ref points at a different commit; stopping."; exit 1; }
           fi
           # Ref creation with GITHUB_TOKEN does not start workflows; a
           # workflow_dispatch is the documented exception. The original
           # CI still rebuilds, verifies, signs and checks latest/download.
-          gh workflow run ci.yml -R "$GITHUB_REPOSITORY" --ref "$tag"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" --method POST -f "ref=$tag"

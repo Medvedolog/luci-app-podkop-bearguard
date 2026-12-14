@@ -19,6 +19,7 @@ grep -Fq 'podkop|forkop-x)' root/usr/lib/podkop_bot/tsnet-runtime-apply.sh
 sh tools/test-forkop2-mixed-port.sh
 sh tools/test-forkop2-tailscale-native.sh root/usr/lib/podkop_bot/podkop_bot
 sh tools/test-0202-compat.sh root/usr/lib/podkop_bot/podkop_bot root/usr/libexec/rpcd/podkop_bot
+sh tools/test-provider-update-0203.sh
 # Ensure the embedded bot is the exact validated build (vendor.sha256).
 (cd root/usr/lib/podkop_bot && sha256sum -c vendor.sha256)
 grep -Fq '_group_selected_human_name()' root/usr/lib/podkop_bot/podkop_bot

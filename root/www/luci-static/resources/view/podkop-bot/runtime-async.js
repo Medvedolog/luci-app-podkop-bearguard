@@ -9,6 +9,7 @@ var callProbeStatus = rpc.declare({ object:'podkop_bot_probe', method:'active_pr
 var callProbeResult = rpc.declare({ object:'podkop_bot_probe', method:'active_probe_result' });
 var callEnsureMixedProxy = rpc.declare({ object:'podkop_bot', method:'ensure_mixed_proxy', params:['section'] });
 var callCachedProbe = rpc.declare({ object:'podkop_bot', method:'active_probe', params:['cached','section','proxy','label'] });
+var callProviderInventory = rpc.declare({ object:'podkop_bot', method:'provider_inventory' });
 var callRuntimeSections = rpc.declare({ object:'podkop_bot', method:'runtime_sections' });
 var callTransportState = rpc.declare({ object:'podkop_bot', method:'transport_state' });
 var callWarpStatus = rpc.declare({ object:'podkop_bot_warpscout', method:'status', params:['force'] });
@@ -72,12 +73,38 @@ return base.constructor.extend({
 	},
 
 	render:function(data){
-		var self=this,root=E('div',{'id':'podkop-runtime-async-root'}),first=base.render.call(this,data);
+		var self=this,root=E('div',{'id':'podkop-runtime-async-root'}),body=E('div',{}),inventory=E('div',{}),first=base.render.call(this,data);
 		if(this.tgBtn)this.tgBtn.textContent=_('Проверить Telegram');
-		dom.content(root,[first]);
-		this._asyncRoot=root;
-		window.setTimeout(function(){self.hydrateRuntime(data,root);},0);
+		dom.content(body,[first]);
+		dom.content(root,[inventory,body]);
+		this._asyncRoot=body;
+		window.setTimeout(function(){self.hydrateRuntime(data,body);self.hydrateInventory(inventory);},0);
 		return root;
+	},
+
+	hydrateInventory:function(holder){
+		return callProviderInventory().then(function(d){
+			if(!d||!d.ok||!d.available||!Array.isArray(d.sections))return;
+			var exp=d.backend==='podkop-exp-v2';
+			var counts=[[_('Ссылки'),'links'],[_('Подписки'),'subscriptions'],['URLTest','urltests'],['Fallback','fallbacks'],[_('Туннели'),'tunnels'],['Mixed','mixed']];
+			var items=d.sections.map(function(x){
+				var enabled=x.enabled!==false&&x.enabled!==0&&x.enabled!=='0';
+				var facts=exp?(x.members||[]).map(function(m){
+					var role=m.role==='fallback'?_('резерв'):(m.role==='server'?_('сервер'):String(m.role||''));
+					return E('li',{},role+' · '+String(m.source_label||m.source||_('пустой источник'))+' ('+String(m.source_type||'—')+')');
+				}):counts.map(function(c){return E('li',{},c[0]+': '+Number((x.sources||{})[c[1]]||0));});
+				return E('li',{},[E('strong',{},String(x.label||x.id||'—')),' · '+(enabled?_('включено'):_('выключено'))+(x.action?' · '+String(x.action):''),
+					facts.length?E('ul',{},facts):E('p',{},_('Источники не заданы'))]);
+			});
+			var panel=[E('h3',{},_('Правила и источники')),E('p',{},_('Это настройки, а не проверка работы маршрута. Здесь ничего не записывается.')),E('ul',{},items)];
+			if(exp&&d.dns){
+				var modes={empty:_('не отвечать другими записями'),servers:_('штатные DNS-серверы'),rule:_('DNS через правило')};
+				panel.push(E('p',{},[_('Другие записи DNS: '),modes[d.dns.other_types]||'—',
+					d.dns.other_types==='rule'?' · '+String(d.dns.rule_type||'—')+' · '+String(d.dns.rule_server||_('адрес не задан')):'']));
+			}
+			panel.push(E('a',{'class':'cbi-button','href':L.url(exp?'admin/services/podkop':'admin/services/forkop')},_('Открыть штатный редактор')));
+			dom.content(holder,E('div',{'class':'cbi-section pb-card'},panel));
+		}).catch(function(){});
 	},
 
 	hydrateRuntime:function(seed,root){

@@ -1,6 +1,6 @@
 # Forkop 2.0 / Podkop Experimental 0.8.x compatibility: RC work
 
-> **0.20.0:** эта dev-ветка слита с поддержкой Forkop 2.0 из 0.20.0. Порт и создание Mixed-сервера Forkop 2 доступны из LuCI и бота; Podkop Experimental — только чтение. Ниже — исходные заметки dev-ветки.
+> **0.20.3-r1 / бот 0.20.3:** кандидат тестовой сборки. Experimental 0.8.26 проверяется по установленному пакету `podkop-exp`; обновление привязано к подтверждённому тегу и коммиту, без согласия на удаление конфликтов. Forkop 2 сравнивает два манифеста, в том числе ревизию ядра; штатный установщик проверяет место и сеть. Разделы ниже исторические, не описание поведения новой сборки.
 
 This branch introduces *fail-closed compatibility*, not full feature parity.
 
@@ -18,7 +18,7 @@ This branch introduces *fail-closed compatibility*, not full feature parity.
 4. Legacy direct Mixed Proxy port-editor operations remain disabled for Forkop 2.0; the native server helper is a narrowly scoped exception.
 5. For NetShift, Podkop stable/Evolution and Podkop Experimental, Wizard and Settings explain how to enable the native Mixed Proxy checkbox manually.
 6. Read-only native Tailscale detection for Forkop 2. Mutating legacy `server` records is denied. Podkop Experimental has no external JSON Tailscale overlay.
-7. Refuse unattended Experimental updates and use the native Forkop 2 installer logic for core upgrades.
+7. For 0.20.3-r1, installed Experimental upgrades pass the confirmed version to the tagged installer, declining destructive prompts. Manual installs still require SSH. Forkop 2 uses its native installer logic.
 8. Show embedded/packaged core identity without launching a second Go process, and sync embedded Telegram bot.
 
 ## Known gaps / do not enable yet

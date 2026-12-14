@@ -5,7 +5,8 @@
 'require dom';
 
 var callPodkopUpdate = rpc.declare({ object:'podkop_bot', method:'podkop_update_check', params:['force'] });
-var callPodkopRunAsync = rpc.declare({ object:'podkop_bot_update_async', method:'start' });
+var callPodkopRunAsync = rpc.declare({ object:'podkop_bot_update_async', method:'start', params:['release','release_sha'] });
+var callPodkopLauncher = rpc.declare({ object:'podkop_bot_update_async', method:'status' });
 var callVendoredStatus = rpc.declare({ object:'podkop_bot_update_async', method:'vendored_status' });
 var callVendoredInstall = rpc.declare({ object:'podkop_bot_update_async', method:'vendored_install' });
 var callHwelpStatus = rpc.declare({ object:'podkop_bot_update_async', method:'hwelp_status' });
@@ -106,19 +107,29 @@ return base.constructor.extend({
 				inner=[E('h3',{'style':'margin-top:0;'},_('Podkop')),dot('grey',(d&&d.reason==='unknown_provider'?_('Не удалось определить установленный Podkop.'):_('Не удалось проверить (GitHub недоступен напрямую и через прокси).'))),(d&&d.releases_url)?E('div',{'style':'margin-top:.5em;'},[E('a',{'href':d.releases_url,'target':'_blank','rel':'noopener'},_('Открыть релизы'))]):E('span',{}),recheck];
 			}else{
 				var upd=d.update_available;
+				var coreRow=d.core_check ? row(_('Ядро sing-box-forkop'), (d.core_current||'—')+' · '+(d.core_variant||'—')+' → '+(d.core_latest||'—')+(d.core_check==='unknown'?' · '+_('версия ядра не проверена'):(d.core_check==='incompatible'?' · '+_('пара несовместима'):(d.core_check==='manual'?' · '+_('нужна ручная проверка'):'')))) : E('span',{});
 				inner=[E('h3',{'style':'margin-top:0;'},d.name||'Podkop'),
 					E('div',{'class':'pb-row pb-row--plain'},[E('span',{'class':'pb-row-label'},_('Вариант')),E('span',{'class':'pb-row-val'},d.variant||'—')]),
 					E('div',{'class':'pb-row pb-row--plain'},[E('span',{'class':'pb-row-label'},_('Установлено')),E('span',{'class':'pb-row-val'},d.current||'—')]),
-					E('div',{'class':'pb-row pb-row--plain'},[E('span',{'class':'pb-row-label'},_('В репозитории')),E('span',{'class':'pb-row-val'},[upd?dot('yellow',(d.latest||'—')+_(' — доступно')):dot('green',(d.latest||'—')+_(' — актуально'))])]),
+					E('div',{'class':'pb-row pb-row--plain'},[E('span',{'class':'pb-row-label'},_('В репозитории')),E('span',{'class':'pb-row-val'},[upd?dot('yellow',(d.latest||'—')+_(' — доступно')):dot(d.release_check==='unchecked'||(d.core_check&&d.core_check!=='checked')?'grey':'green',(d.latest||'—')+(d.release_check==='unchecked'?_(' — релиз не подтверждён'):((d.core_check&&d.core_check!=='checked')?'':_(' — актуально'))))])]),
 					E('div',{'class':'pb-row pb-row--plain'},[E('span',{'class':'pb-row-label'},_('Проверено через')),E('span',{'class':'pb-row-val'},d.via==='socks'?_('прокси SOCKS'):(d.via==='direct'?_('напрямую'):'—'))]),
+					coreRow,
 					E('p',{'style':'color:#888;font-size:88%;margin:.5em 0 0;'},(d.variant==='podkop-exp'?_('Установщик Experimental сам проверяет место и конфликты. Удаление других пакетов не подтверждается.'):_('Проверка сети, загрузка установщика и само обновление выполняются на роутере в фоне. Потеря страницы LuCI не прерывает процесс.'))),
 					(function(){
 						if(d.variant==='podkop-exp'&&!d.current)return E('div',{},[E('a',{'class':'cbi-button','href':d.releases_url,'target':'_blank','rel':'noopener'},_('Релизы Experimental')),recheck,E('p',{},_('Для ручной установки обновление выполняется через SSH.'))]);
 						var pkStatus=E('span',{}),pkLog=E('pre',{'class':'pb-mono','style':'display:none;max-width:760px;max-height:260px;overflow:auto;background:var(--background-color-high,var(--background-color,var(--background,rgba(30,30,30,.96))));padding:.6em;border-radius:6px;white-space:pre-wrap;font-size:80%;margin-top:.5em;'}),pkNodes={status:pkStatus,log:pkLog},name=d.name||'Podkop',cls=upd?'cbi-button cbi-button-action':'cbi-button';
 						var btn=E('button',{'class':cls,'style':'display:inline-flex;align-items:center;','click':ui.createHandlerFn(self,function(){
-							if(!confirm(_('Запустить обновление Podkop? Установщик будет скачан и выполнен от root. Туннель может кратко прерваться.')))return;
+							if(!confirm(_('Запустить обновление?')+' '+(d.variant==='podkop-exp'?(d.latest||''):(d.core_update?((d.core_current||'')+' → '+(d.core_latest||'')):(d.latest||'')))+' '+_('Туннель может кратко прерваться.')))return;
 							btn.disabled=true;pkLog.style.display='block';dom.content(pkStatus,dot('yellow',_('Запускаю фоновую проверку и обновление…')));
-							return callPodkopRunAsync().then(function(r){if(r&&r.ok){self.pollPodkopLog(pkNodes,btn);return;}var m={already_running:_('обновление уже идёт'),download_failed:_('не удалось скачать install.sh'),bad_script:_('скачанный файл не является скриптом'),repos_unreachable:_('репозитории недоступны'),low_disk:_('мало места на диске')};dom.content(pkStatus,dot('red',(m[r&&r.reason]||_('ошибка запуска'))+(r&&r.detail?(' · '+r.detail):'')));btn.disabled=false;}).catch(function(e){dom.content(pkStatus,dot('red',_('ошибка запуска: ')+((e&&e.message)||'?')));btn.disabled=false;});
+							function failed(r){var m={already_running:_('обновление уже идёт'),download_failed:_('не удалось скачать install.sh'),bad_script:_('скачанный файл не является скриптом'),repos_unreachable:_('репозитории недоступны'),low_disk:_('мало места на диске'),release_changed:_('релиз изменился, проверьте версию снова'),pair_unavailable:_('совместимая пара не подтверждена')};dom.content(pkStatus,dot('red',(m[r&&r.reason]||_('ошибка запуска'))+(r&&r.detail?(' · '+r.detail):'')));btn.disabled=false;}
+							function waitLauncher(n){
+								return callPodkopLauncher().then(function(x){
+									if(x&&x.result){if(x.result.ok)self.pollPodkopLog(pkNodes,btn);else failed(x.result);return;}
+									if(n>0&&x&&x.running){window.setTimeout(function(){waitLauncher(n-1);},1000);return;}
+									failed(null);
+								}).catch(function(){failed(null);});
+							}
+							return callPodkopRunAsync(d.latest||'',d.release_sha||'').then(function(r){if(r&&r.ok)return waitLauncher(120);failed(r);}).catch(function(){failed(null);});
 						})},upd?(_('Обновить ')+name):(_('Обновить ')+name+_(' (актуально)')));if(!upd)btn.disabled=true;
 						return E('div',{'style':'margin-top:.5em;'},[E('div',{'class':'pb-action-row','style':'display:flex;gap:.5em;flex-wrap:wrap;align-items:stretch;'},[E('a',{'class':'cbi-button','style':'display:inline-flex;align-items:center;','href':d.releases_url||d.repo_url,'target':'_blank','rel':'noopener'},_('Страница релизов')),recheck,btn]),pkStatus,pkLog]);
 					})()

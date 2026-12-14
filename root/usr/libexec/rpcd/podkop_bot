@@ -20,7 +20,8 @@ BOT_PATH="/usr/bin/podkop_bot"
 ENGINE_STATUS_BOT_PATH="/usr/lib/podkop_bot/podkop_bot"
 INIT_PATH="/etc/init.d/podkop_bot"
 INSTALLER_PATH="/usr/lib/podkop_bot/install.sh"
-LUCI_APP_VERSION="0.20.2"   # UI/version.txt use the clean X.Y.Z; the packaging -N suffix (control) is stripped before comparison
+LUCI_PACKAGE_VERSION="0.20.3-r1"
+LUCI_APP_VERSION="0.20.3"   # UI/version.txt use the clean X.Y.Z; the packaging -N suffix (control) is stripped before comparison
 
 # -- shared UCI lock ---------------------------------------------------------
 # The bot writes the same package from two processes (its command loop and the
@@ -1278,6 +1279,8 @@ _bearhole_export_env() {
 # _CORE_FETCH_ROUTE for logs/UI diagnostics.
 _core_fetch() {
 	_url="$1"; _dest="$2"; _fetch_timeout="${3:-90}"; _CORE_FETCH_ROUTE=""
+	local _family=-4
+	[ "${_modern:-0}" = 0 ] || _family=""
 	_direct_timeout="$_fetch_timeout"; [ $# -lt 3 ] && _direct_timeout=60
 	rm -f "$_dest" 2>/dev/null
 
@@ -1288,7 +1291,7 @@ _core_fetch() {
 		[ "$_bh_port" -ge 1024 ] 2>/dev/null && [ "$_bh_port" -le 65535 ] 2>/dev/null || _bh_port=1066
 		_bh_gateway=$(/usr/lib/podkop_bot/bearhole.sh proxy-url 2>/dev/null)
 		[ -n "$_bh_gateway" ] || _bh_gateway="http://127.0.0.1:$_bh_port"
-		if curl -q -4 -fsSL --proxy "$_bh_gateway" --connect-timeout 8 --max-time "$_fetch_timeout" -o "$_dest" "$_url" 2>/dev/null; then
+		if curl -q $_family -fsSL --proxy "$_bh_gateway" --connect-timeout 8 --max-time "$_fetch_timeout" -o "$_dest" "$_url" 2>/dev/null; then
 			_bh_route=$(cut -d'|' -f1 /tmp/podkop_bot/bearhole/current 2>/dev/null | head -n1)
 			[ -n "$_bh_route" ] || _bh_route="gateway"
 			_CORE_FETCH_ROUTE="bearhole:$_bh_route"
@@ -1299,7 +1302,7 @@ _core_fetch() {
 		return 1
 	fi
 
-	if curl -q -4 -fsSL --proxy '' --connect-timeout 8 --max-time "$_direct_timeout" -o "$_dest" "$_url" 2>/dev/null; then
+	if curl -q $_family -fsSL --proxy '' --connect-timeout 8 --max-time "$_direct_timeout" -o "$_dest" "$_url" 2>/dev/null; then
 		_CORE_FETCH_ROUTE="direct"; return 0
 	fi
 
@@ -1381,76 +1384,186 @@ _resolv_v4_restore() {
 	rm -f "$_RESOLV_STATE" "${_RESOLV_STATE}.bak"
 }
 
-method_podkop_update_run() {
-	# Serialize with an atomic mkdir lock. Store the async worker PID so a stale
-	# lock left by a killed process can be reclaimed without permitting a second
-	# live updater to race on temp/log/resolver state.
-	_lock="/tmp/podkop_core_update.lock"
-	if ! mkdir "$_lock" 2>/dev/null; then
-		_pid=$(cat "$_lock/pid" 2>/dev/null)
-		if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
-			printf '{"ok":false,"reason":"already_running","detail":"a podkop update is already in progress"}\n'; return
-		fi
-		rm -rf "$_lock" 2>/dev/null
-		mkdir "$_lock" 2>/dev/null || { printf '{"ok":false,"reason":"already_running","detail":"podkop update lock is busy"}\n'; return; }
-	fi
-	printf '%s\n' "$$" > "$_lock/pid" 2>/dev/null
+# Fetch the exact object through the updater's route selector, not a ping to
+# a root URL. Use a private temp and do not leak the selected proxy in JSON.
+_bg_update_body() (
+	local _file _modern=1
+	_file=$(mktemp /tmp/bearguard-release.XXXXXX) || exit 1
+	trap 'rm -f "$_file"' EXIT
+	_core_fetch "$1" "$_file" 8 || exit 1
+	cat "$_file"
+)
 
+_bg_update_tag() {
+	printf '%s\n' "$1" | grep -Eq '^v?[0-9]{1,6}(\.[0-9]{1,6}){2}(-r?[0-9]{1,6})?$'
+}
+
+_bg_exp_release_sha() {
+	_bg_update_body "https://api.github.com/repos/podkop-net/podkop-experimental/commits/$1" |
+		jq -er '.sha | strings | select(test("^[a-f0-9]{40}$"))'
+}
+
+_bg_forkop_manifest() (
+	local _mrepo="$1" _mname="$2" _mrel _mtag _mbody
+	_mrel=$(_bg_update_body "https://api.github.com/repos/$_mrepo/releases/latest") || exit 1
+	_mtag=$(printf '%s' "$_mrel" | jq -er '.tag_name | strings') || exit 1
+	_bg_update_tag "$_mtag" || exit 1
+	_murl="https://github.com/$_mrepo/releases/download/$_mtag/release.json"
+	printf '%s' "$_mrel" | jq -e --arg url "$_murl" 'any(.assets[]?; .name == "release.json" and .browser_download_url == $url)' >/dev/null || exit 1
+	_mbody=$(_bg_update_body "$_murl") || exit 1
+	printf '%s' "$_mbody" | jq -ce --arg name "$_mname" --arg tag "$_mtag" '
+		def number: type == "string" and test("^[0-9]{1,6}(\\.[0-9]{1,6}){2}(-r?[0-9]{1,6})?$");
+		select(.schema == 1 and .name == $name and (.version | number)
+		       and .version == ($tag | sub("^v"; "")) and ((.tag // $tag) == $tag)) |
+		{version, tag:$tag, required:(if .name == "forkop" then (.requires["sing-box-forkop"] // "") else (.requires.forkop // "") end)}
+		| select(.required == "" or (.required | number))'
+)
+
+_bg_update_older() {
+	awk -v a="${1#v}" -v b="${2#v}" 'BEGIN {
+		gsub(/-r?/, ".", a); gsub(/-r?/, ".", b)
+		na=split(a, x, "."); nb=split(b, y, "."); n=na>nb ? na : nb
+		for(i=1;i<=n;i++) {
+			if(x[i]+0<y[i]+0) exit 0
+			if(x[i]+0>y[i]+0) exit 1
+		}
+		exit 1
+	}'
+}
+
+_bg_forkop_origin() {
+	local origin
+	if command -v apk >/dev/null 2>&1; then
+		origin=$(awk '/^$/ {n=""} /^P:/ {n=substr($0,3)} /^U:/ && n=="forkop" {print substr($0,3);exit}' /lib/apk/db/installed 2>/dev/null)
+	else
+		origin=$(sed -n 's/^URL: *//p' /usr/lib/opkg/info/forkop.control 2>/dev/null | head -n1)
+	fi
+	[ "$origin" = https://github.com/ushan0v/forkop ]
+}
+
+_bg_forkop_plan() (
+	local _fc _cc _fl _cl _fr _cr _fv _cv _flv _clv _status _allow=false _fu=false _cu=false
+	_fc=$(_bg_package_version forkop)
+	_cc=$(_bg_package_version sing-box-forkop)
+	_cv=$(cat /usr/share/sing-box-forkop/variant 2>/dev/null)
+	case "$_cv" in base|full|tiny) : ;; *) _cv=custom ;; esac
+	_fl=$(_bg_forkop_manifest ushan0v/forkop forkop) || _fl='{}'
+	_cl=$(_bg_forkop_manifest ushan0v/sing-box-forkop sing-box-forkop) || _cl='{}'
+	_flv=$(printf '%s' "$_fl" | jq -r '.version // ""')
+	_clv=$(printf '%s' "$_cl" | jq -r '.version // ""')
+	_fr=$(printf '%s' "$_fl" | jq -r '.required // ""')
+	_cr=$(printf '%s' "$_cl" | jq -r '.required // ""')
+	_status=unknown
+	if [ -n "$_flv" ] && [ -n "$_clv" ]; then
+		if ! _bg_update_tag "$_fc" || ! _bg_update_tag "$_cc" ||
+		   [ "$_cv" = custom ] || ! _bg_forkop_origin ||
+		   _bg_update_older "$_flv" "$_fc" || _bg_update_older "$_clv" "$_cc"; then
+			_status=manual
+		elif { [ -n "$_cr" ] && _bg_update_older "$_flv" "$_cr"; } ||
+		     { [ -n "$_fr" ] && _bg_update_older "$_clv" "$_fr"; }; then
+			_status=incompatible
+		else
+			_status=checked
+			_bg_update_older "$_fc" "$_flv" && _fu=true
+			_bg_update_older "$_cc" "$_clv" && _cu=true
+			{ [ "$_fu" = true ] || [ "$_cu" = true ]; } && _allow=true
+		fi
+	fi
+	jq -cn --arg current "$_fc" --arg latest "$_flv" --arg core_current "$_cc" --arg core_latest "$_clv" \
+		--arg core_variant "$_cv" --arg core_check "$_status" --argjson update "$_allow" \
+		--argjson app_update "$_fu" --argjson core_update "$_cu" \
+		'{ok:true,available:true,variant:"forkop",name:"Forkop 2",repo:"ushan0v/forkop",
+		  repo_url:"https://github.com/ushan0v/forkop",releases_url:"https://github.com/ushan0v/forkop/releases",
+		  current:$current,latest:$latest,core_current:$core_current,core_latest:$core_latest,
+		  core_variant:$core_variant,core_check:$core_check,update_available:$update,
+		  app_update:$app_update,core_update:$core_update}'
+)
+
+method_podkop_update_run() {
+	_read_input
+	local _expected _expected_sha _installed _exp_version _gitsha _plan _chosen _modern=0
+	_expected=$(printf '%s' "$_input" | jq -r '.release // "" | strings' 2>/dev/null)
+	_expected_sha=$(printf '%s' "$_input" | jq -r '.release_sha // "" | strings' 2>/dev/null)
 	_variant=$(_cached_status | sed -n 's/.*"podkop_variant":"\([^"]*\)".*/\1/p')
 	_repo_variant=$(_podkop_repo_variant "$_variant")
-	# Only launch in-place upgrades; the upstream script also supports migration.
-	if [ "$_repo_variant" = podkop-exp ] && [ -z "$(_bg_package_version podkop-exp)" ]; then
-		rm -rf "$_lock" 2>/dev/null
-		printf '{"ok":false,"reason":"manual_update_required","detail":"No installed podkop-exp package; update a manual install over SSH"}\n'
-		return
+	if [ "$_repo_variant" = podkop-exp ]; then
+		_installed=$(_bg_package_version podkop-exp)
+		if [ -z "$_installed" ]; then
+			printf '{"ok":false,"reason":"manual_update_required","detail":"No installed podkop-exp package; update a manual install over SSH"}\n'
+			return
+		fi
+		_modern=1
+	elif [ "$_repo_variant" = forkop ] && _forkop_v2; then
+		_modern=1
 	fi
 	if ! _repo=$(_podkop_repo_for "$_repo_variant"); then
-		rm -rf "$_lock" 2>/dev/null
 		printf '{"ok":false,"reason":"unknown_provider"}\n'
 		return
 	fi
-	_url="https://raw.githubusercontent.com/${_repo}/refs/heads/main/install.sh"
-	_tmp="/tmp/podkop_core_install.sh"
-	: > "$PODKOP_UPDATE_LOG" 2>/dev/null
-	rm -f "$_tmp"
 
-	_net=$(_pkg_net_check)
-	[ "$_net" != "ok" ] && { rm -rf "$_lock" 2>/dev/null; printf '{"ok":false,"reason":"repos_unreachable","detail":%s}\n' "$(_json_str "$_net")"; return; }
-	# Forkop 2 has accurate compressed-size/package dependency preflight.
-	# A fixed 50MB threshold incorrectly rejects safe in-place updates.
-	_disk=ok
-	if [ "$_repo_variant" != podkop-exp ] && { [ "$_repo_variant" != forkop ] || ! { case "$(uci -q get forkop.settings.config_version 2>/dev/null)" in 2.*) true ;; *) false ;; esac; }; }; then
-		_disk=$(_pkg_disk_check)
+	# Shared with Telegram. An owner that hasn't yet written its PID still
+	# owns the lock. Never reclaim it by checking and then deleting it.
+	_lock="/tmp/podkop_core_update.lock"
+	if ! (umask 077; mkdir "$_lock") 2>/dev/null; then
+		printf '{"ok":false,"reason":"already_running","detail":"podkop update lock is held"}\n'; return
 	fi
-	[ "$_disk" != "ok" ] && { rm -rf "$_lock" 2>/dev/null; printf '{"ok":false,"reason":"low_disk","detail":%s}\n' "$(_json_str "$_disk")"; return; }
+	printf '%s\n' "$$" > "$_lock/pid"
+	_tmp="$_lock/install.sh"
+	: > "$PODKOP_UPDATE_LOG" 2>/dev/null
+	_url="https://raw.githubusercontent.com/${_repo}/refs/heads/main/install.sh"
 
+	if [ "$_repo_variant" = podkop-exp ]; then
+		_chosen=$(_bg_update_body "https://api.github.com/repos/$_repo/releases/latest" | jq -er '.tag_name | strings')
+		_exp_version=${_expected#v}
+		if ! printf '%s\n' "$_expected" | grep -Eq '^v?[0-9]{1,6}(\.[0-9]{1,6}){2}$' ||
+		   [ "$_chosen" != "$_expected" ] || ! _ver_gt "$_exp_version" "${_installed%-r*}"; then
+			rm -rf "$_lock"; printf '{"ok":false,"reason":"release_changed","detail":"Recheck and confirm the current release"}\n'; return
+		fi
+		_gitsha=$(_bg_exp_release_sha "$_expected")
+		if [ -z "$_gitsha" ] || [ "$_gitsha" != "$_expected_sha" ]; then
+			rm -rf "$_lock"; printf '{"ok":false,"reason":"release_changed","detail":"Could not confirm the same release commit; recheck first"}\n'; return
+		fi
+		_url="https://raw.githubusercontent.com/$_repo/$_gitsha/install.sh"
+	elif [ "$_modern" = 1 ]; then
+		_plan=$(_bg_forkop_plan)
+		if ! printf '%s' "$_plan" | jq -e '.update_available == true' >/dev/null; then
+			rm -rf "$_lock"; printf '{"ok":false,"reason":"pair_unavailable","detail":"No compatible newer Forkop package pair was verified"}\n'; return
+		fi
+	fi
+	if [ "$_modern" = 0 ]; then
+		_net=$(_pkg_net_check)
+		[ "$_net" = "ok" ] || { rm -rf "$_lock"; printf '{"ok":false,"reason":"repos_unreachable","detail":%s}\n' "$(_json_str "$_net")"; return; }
+		_disk=$(_pkg_disk_check)
+		[ "$_disk" = "ok" ] || { rm -rf "$_lock"; printf '{"ok":false,"reason":"low_disk","detail":%s}\n' "$(_json_str "$_disk")"; return; }
+	fi
 	if ! _core_fetch "$_url" "$_tmp"; then
-		rm -rf "$_lock" 2>/dev/null
-		printf '{"ok":false,"reason":"download_failed","detail":"could not fetch install.sh for %s"}\n' "$_repo"; return
+		rm -rf "$_lock"; printf '{"ok":false,"reason":"download_failed","detail":"could not fetch install.sh for %s"}\n' "$_repo"; return
 	fi
 	printf '[fetch] %s\n' "${_CORE_FETCH_ROUTE:-unknown}" >> "$PODKOP_UPDATE_LOG"
 	if ! grep -q '^#!' "$_tmp" 2>/dev/null; then
-		rm -f "$_tmp"; rm -rf "$_lock" 2>/dev/null
-		printf '{"ok":false,"reason":"bad_script","detail":"downloaded install.sh is not a script"}\n'; return
+		rm -rf "$_lock"; printf '{"ok":false,"reason":"bad_script","detail":"downloaded install.sh is not a script"}\n'; return
 	fi
 
 	(
-		trap '_resolv_v4_restore; rm -rf "/tmp/podkop_core_update.lock" 2>/dev/null' EXIT INT TERM
+		trap 'rm -rf "$_lock"' EXIT
+		trap 'exit 1' INT TERM
 		_bearhole_export_env || true
 		if [ "$_repo_variant" = podkop-exp ]; then
-			# No -y: upstream reads EOF in background and declines removal/downgrade.
-			sh "$_tmp" </dev/null
-			echo "[podkop-update-exit $?]"
-			rm -f "$_tmp"
+			_rc=0
+			sh "$_tmp" --release "$_exp_version" </dev/null || _rc=$?
+			_after=$(_bg_package_version podkop-exp)
+			printf '[podkop-exp installed %s]\n' "$_after"
+			[ "$_rc" != 0 ] || [ "${_after%-r*}" = "$_exp_version" ] || _rc=1
+			echo "[podkop-update-exit $_rc]"
 			exit 0
 		fi
-		# Forkop 2 owns its resolver/preflight and should not have /etc/resolv.conf
-		# replaced by public DNS, which can be unreachable on filtered WANs.
-		if [ "$_repo_variant" = forkop ] && { case "$(uci -q get forkop.settings.config_version 2>/dev/null)" in 2.*) true ;; *) false ;; esac; }; then
-			sh "$_tmp" </dev/null
-			echo "[podkop-update-exit $?]"
+		if [ "$_modern" = 1 ]; then
+			_rc=0
+			sh "$_tmp" </dev/null || _rc=$?
+			echo "[podkop-update-exit $_rc]"
 			exit 0
 		fi
+		trap '_resolv_v4_restore; rm -rf "$_lock"' EXIT
 		_resolv_v4_override
 		# Auto-answer the fork installer's interactive prompts with "n".
 		#
@@ -1490,7 +1603,7 @@ method_podkop_update_run() {
 		echo "[podkop-update-exit $?]"
 	) >> "$PODKOP_UPDATE_LOG" 2>&1 &
 	_worker=$!
-	printf '%s\n' "$_worker" > "$_lock/pid" 2>/dev/null
+	{ printf '%s\n' "$_worker" > "$_lock/pid"; } 2>/dev/null || :
 	printf '{"ok":true,"started":true,"variant":"%s","repo":%s,"via":%s,"log":"%s"}\n' \
 		"$_repo_variant" "$(_json_str "$_repo")" "$(_json_str "${_CORE_FETCH_ROUTE:-unknown}")" "$PODKOP_UPDATE_LOG"
 }
@@ -1850,7 +1963,7 @@ method_transport_probe() {
 # footer. Version is a build-synced constant (opkg may not be authoritative if
 # the file was replaced manually).
 method_app_info() {
-	printf '{"ok":true,"luci_app_version":"%s","repo":"https://github.com/Medvedolog/luci-app-podkop-bearguard"}\n' "$LUCI_APP_VERSION"
+	printf '{"ok":true,"luci_app_version":"%s","luci_package_version":%s,"repo":"https://github.com/Medvedolog/luci-app-podkop-bearguard"}\n' "$LUCI_APP_VERSION" "$(_json_str "$LUCI_PACKAGE_VERSION")"
 }
 
 _bg_package_version() {
@@ -2507,7 +2620,7 @@ method_runtime_sections() {
 _podkop_repo_variant() {
 	local _variant="$1"
 	# A recent upgrade can leave cached status on the previous provider.
-	if [ "$_variant" = podkop-exp ] ||
+	if [ -n "$(_bg_package_version podkop-exp)" ] || [ "$_variant" = podkop-exp ] ||
 	   grep -Eq '^[[:space:]]*procd_set_param[[:space:]]+command[[:space:]]+/usr/bin/podkop[[:space:]]+daemon([[:space:]]|$)' /etc/init.d/podkop 2>/dev/null; then
 		printf 'podkop-exp'; return
 	fi
@@ -2540,6 +2653,27 @@ _podkop_name_for() {
 		*)         printf 'Podkop' ;;
 	esac
 }
+_bg_exp_plan() (
+	local _cur _rel _tag _sha="" _update=false _state=unchecked _avail=false
+	_cur=$(_bg_package_version podkop-exp)
+	_rel=$(_bg_update_body "https://api.github.com/repos/podkop-net/podkop-experimental/releases/latest")
+	_tag=$(printf '%s' "$_rel" | jq -er '.tag_name | strings' 2>/dev/null)
+	if printf '%s\n' "$_tag" | grep -Eq '^v?[0-9]{1,6}(\.[0-9]{1,6}){2}$'; then
+		_avail=true
+		_state=checked
+		if [ -n "$_cur" ] && _ver_gt "${_tag#v}" "${_cur%-r*}"; then
+			if _sha=$(_bg_exp_release_sha "$_tag"); then _update=true
+			else _state=unchecked; fi
+		fi
+	fi
+	jq -cn --arg current "$_cur" --arg latest "$_tag" --arg release_sha "$_sha" --arg check "$_state" 		--argjson available "$_avail" --argjson up "$_update" '
+		{ok:true,available:$available,variant:"podkop-exp",name:"Podkop Experimental",
+		 repo:"podkop-net/podkop-experimental",
+		 repo_url:"https://github.com/podkop-net/podkop-experimental",
+		 releases_url:"https://github.com/podkop-net/podkop-experimental/releases",
+		 current:$current,latest:$latest,release_sha:$release_sha,release_check:$check,update_available:$up}'
+)
+
 method_podkop_update_check() {
 	_read_input
 	_force=$(_field force)
@@ -2549,6 +2683,14 @@ method_podkop_update_check() {
 	_repo_variant=$(_podkop_repo_variant "$_variant")
 	if ! _repo=$(_podkop_repo_for "$_repo_variant"); then
 		printf '{"ok":true,"available":false,"reason":"unknown_provider"}\n'
+		return
+	fi
+	if [ "$_repo_variant" = podkop-exp ]; then
+		_bg_exp_plan
+		return
+	fi
+	if [ "$_repo_variant" = forkop ] && _forkop_v2; then
+		_bg_forkop_plan
 		return
 	fi
 	# Cache by actual update source: Forkop and Forkop X share the generic
@@ -3248,6 +3390,18 @@ method_provider_inventory() {
     else
         printf '{"ok":false,"available":false,"reason":"podkop_exp_not_installed"}\n'; return
     fi
+    local _dns_mode _dns_type _dns_server
+    _dns_mode=$(uci -q get podkop.settings.dns_other_types 2>/dev/null)
+    case "$_dns_mode" in empty|servers|rule) : ;; *) _dns_mode=empty ;; esac
+    _dns_type=""; _dns_server=""
+    if [ "$_dns_mode" = rule ]; then
+        _dns_type=$(uci -q get podkop.settings.rule_dns_type 2>/dev/null)
+        case "$_dns_type" in udp|doh|dot) : ;; *) _dns_type=doh ;; esac
+        _dns_server=$(uci -q get podkop.settings.rule_dns_server 2>/dev/null)
+        # Keep the effective address visible, but not embedded credentials or
+        # query parameters possibly copied from a private DNS endpoint.
+        _dns_server=$(printf '%s' "$_dns_server" | sed -E 's#(://)[^/@]*@#\1***@#; s/[?#].*$//' | cut -c1-220)
+    fi
     uci -q show podkop 2>/dev/null | awk -F= '
        {key=$1; sub(/^podkop\./,"",key); value=$2
         for(i=3;i<=NF;i++)value=value "=" $i
@@ -3268,10 +3422,11 @@ method_provider_inventory() {
           if(kind[id]=="section") printf "section\t%s\t%s\t%s\t\t\t\n",id,label[id],enabled[id]
           else if(kind[id]=="source") printf "source\t%s\t%s\t%s\t\t\t\n",id,label[id],stype[id]
           else if(kind[id]=="member") printf "member\t%s\t\t\t%s\t%s\t%s\n",id,owner[id],source[id],role[id]
-       }}' | jq -Rs '
+       }}' | jq -Rs --arg mode "$_dns_mode" --arg proto "$_dns_type" --arg server "$_dns_server" '
          [split("\n")[] | select(length>0) | split("\t") |
            {type:.[0],id:.[1],label:.[2],value:.[3],owner:.[4],source:.[5],role:.[6]}] as $all |
          {ok:true,available:true,backend:"podkop-exp-v2",
+          dns:{other_types:$mode,rule_type:$proto,rule_server:$server},
           sections:[$all[]|select(.type=="section")|. as $sec|
             {id:$sec.id,label:(if $sec.label=="" then $sec.id else $sec.label end),
              enabled:(if $sec.value=="" then "1" else $sec.value end),
@@ -3284,7 +3439,7 @@ method_provider_inventory() {
 
 case "$1" in
 	list)
-		echo '{ "list": {}, "status": {}, "service": { "action": "start_bot" }, "installer": { "action": "status", "config_path": "x", "config_inline": "x" }, "logs": { "offset": 0 }, "bot_logs": { "lines": 200 }, "resources": {}, "transport_state": {}, "transport_probe": { "target": "x" }, "set_transport_policy": { "policy": "x" }, "fallback_crud": { "op": "x", "value": "x", "index": 0 }, "list_interfaces": {}, "set_uci_field": { "field": "x", "value": "x" }, "set_tier1_port": { "value": "x" }, "active_probe": { "cached": "x", "section": "x", "proxy": "x", "label": "x" }, "runtime_sections": {}, "provider_inventory": {}, "podkop_update_check": {}, "app_info": {}, "singbox_info": {}, "check_update": { "force": "x" }, "luci_update_check": { "force": "x" }, "luci_update_run": {}, "luci_update_log": { "offset": "x" }, "podkop_update_run": {}, "podkop_update_log": { "offset": 0 }, "update_upload": {}, "update_paste": { "body": "x" }, "test_telegram": { "token": "x" }, "ensure_mixed_proxy": { "section": "x" }, "test_github": {} }'
+		echo '{ "list": {}, "status": {}, "service": { "action": "start_bot" }, "installer": { "action": "status", "config_path": "x", "config_inline": "x" }, "logs": { "offset": 0 }, "bot_logs": { "lines": 200 }, "resources": {}, "transport_state": {}, "transport_probe": { "target": "x" }, "set_transport_policy": { "policy": "x" }, "fallback_crud": { "op": "x", "value": "x", "index": 0 }, "list_interfaces": {}, "set_uci_field": { "field": "x", "value": "x" }, "set_tier1_port": { "value": "x" }, "active_probe": { "cached": "x", "section": "x", "proxy": "x", "label": "x" }, "runtime_sections": {}, "provider_inventory": {}, "podkop_update_check": { "force": "x" }, "app_info": {}, "singbox_info": {}, "check_update": { "force": "x" }, "luci_update_check": { "force": "x" }, "luci_update_run": {}, "luci_update_log": { "offset": "x" }, "podkop_update_run": { "release": "x", "release_sha": "x" }, "podkop_update_log": { "offset": 0 }, "update_upload": {}, "update_paste": { "body": "x" }, "test_telegram": { "token": "x" }, "ensure_mixed_proxy": { "section": "x" }, "test_github": {} }'
 		;;
 	call)
 		case "$2" in

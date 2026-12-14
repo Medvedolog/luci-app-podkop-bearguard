@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, release/0.20.3-r1]
     tags: ['[0-9]*', 'v[0-9]*']
   pull_request:
   workflow_dispatch:
@@ -21,6 +21,7 @@ jobs:
       - run: sh tools/check-sources.sh
       - run: sh -n root/usr/libexec/rpcd/podkop_bot_warpscout
       - run: sh tools/check-async-wrappers.sh
+      - run: sh tools/test-provider-update-0203.sh
 
   build:
     name: Build native OpenWrt packages
@@ -223,6 +224,8 @@ jobs:
             file /usr/lib/podkop_bot/bearhole.sh
             file /etc/init.d/podkop-bearhole
             file /usr/lib/podkop_bot/vendor.sha256
+            exec cd /usr/lib/podkop_bot && sha256sum -c vendor.sha256
+            exec bot=$(sed -n 's/^BOT_VERSION="\([^"]*\)".*/\1/p' /usr/lib/podkop_bot/podkop_bot); gui=$(sed -n 's/^LUCI_PACKAGE_VERSION="\([^"]*\)".*/\1/p' /usr/libexec/rpcd/podkop_bot); [ -n "$bot" ] && [ "${gui%-r*}" = "$bot" ]
             file /usr/share/luci/menu.d/luci-app-podkop-bot.json
             file /usr/share/rpcd/acl.d/luci-app-podkop-bot.json
             file /www/luci-static/resources/view/podkop-bot/overview.js
@@ -252,6 +255,8 @@ jobs:
             file /usr/lib/podkop_bot/bearhole.sh
             file /etc/init.d/podkop-bearhole
             file /usr/lib/podkop_bot/vendor.sha256
+            exec cd /usr/lib/podkop_bot && sha256sum -c vendor.sha256
+            exec bot=$(sed -n 's/^BOT_VERSION="\([^"]*\)".*/\1/p' /usr/lib/podkop_bot/podkop_bot); gui=$(sed -n 's/^LUCI_PACKAGE_VERSION="\([^"]*\)".*/\1/p' /usr/libexec/rpcd/podkop_bot); [ -n "$bot" ] && [ "${gui%-r*}" = "$bot" ]
             file /usr/share/luci/menu.d/luci-app-podkop-bot.json
             file /usr/share/rpcd/acl.d/luci-app-podkop-bot.json
             file /www/luci-static/resources/view/podkop-bot/overview.js

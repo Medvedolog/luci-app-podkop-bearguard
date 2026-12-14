@@ -10,6 +10,7 @@ HWELP="/usr/bin/hwelp-proxy"
 STATE_DIR="/tmp/podkop_bot"
 PID_FILE="$STATE_DIR/podkop_update_launcher.pid"
 RESULT_FILE="$STATE_DIR/podkop_update_launcher.result"
+LAUNCH_LOCK="$STATE_DIR/podkop_update_launcher.lock"
 CORE_LOCK="/tmp/podkop_core_update.lock"
 CORE_LOG="/tmp/podkop_core_update.log"
 HWELP_PID="$STATE_DIR/hwelp_install.pid"
@@ -35,15 +36,18 @@ hwelp_install_alive(){ [ -s "$HWELP_PID" ] || return 1; p=$(cat "$HWELP_PID" 2>/
 
 method_start(){
   read -r _in 2>/dev/null
-  if pid_alive; then printf '{"ok":false,"reason":"already_running"}\n'; return; fi
+  [ -n "$_in" ] || _in='{}'
+  if [ -d "$CORE_LOCK" ] || ! (umask 077; mkdir "$LAUNCH_LOCK") 2>/dev/null; then
+    printf '{"ok":false,"reason":"already_running"}\n'; return
+  fi
   rm -f "$PID_FILE" "$RESULT_FILE" 2>/dev/null
   (
-    out=$(printf '{}\n' | "$BACKEND" call podkop_update_run 2>/dev/null)
-    printf '%s\n' "$out" > "$RESULT_FILE"
-    if printf '%s' "$out" | grep -q '"ok":false'; then
-      printf '[launcher] %s\n' "$out" >> "$CORE_LOG" 2>/dev/null
-    fi
-    rm -f "$PID_FILE" 2>/dev/null
+    trap 'rm -f "$PID_FILE"; rmdir "$LAUNCH_LOCK" 2>/dev/null' EXIT
+    trap 'exit 1' INT TERM
+    out=$(printf '%s\n' "$_in" | "$BACKEND" call podkop_update_run 2>/dev/null)
+    case "$out" in \{*\}) :;; *) out='{"ok":false,"reason":"backend_failed"}';; esac
+    printf '%s\n' "$out" > "$LAUNCH_LOCK/result"
+    mv "$LAUNCH_LOCK/result" "$RESULT_FILE"
   ) >/dev/null 2>&1 &
   p=$!; printf '%s\n' "$p" > "$PID_FILE"
   # Wait only for handoff to the existing core-update lock, never for network.
@@ -64,7 +68,8 @@ method_start(){
 method_status(){
   read -r _in 2>/dev/null
   running=false; pid=0
-  if pid_alive; then running=true; pid=$(cat "$PID_FILE" 2>/dev/null); fi
+  [ ! -d "$LAUNCH_LOCK" ] || running=true
+  if [ "$running" = true ] && pid_alive; then pid=$(cat "$PID_FILE" 2>/dev/null); fi
   result='null'; [ -s "$RESULT_FILE" ] && result=$(cat "$RESULT_FILE" 2>/dev/null)
   case "$result" in \{*\}) :;; *) result='null';; esac
   printf '{"ok":true,"running":%s,"pid":%s,"result":%s}\n' "$running" "$pid" "$result"
@@ -159,7 +164,7 @@ method_hwelp_install(){
 }
 
 case "$1" in
-  list) echo '{"start":{},"status":{},"vendored_status":{},"vendored_install":{},"hwelp_status":{},"hwelp_install":{}}' ;;
+  list) echo '{"start":{"release":"x","release_sha":"x"},"status":{},"vendored_status":{},"vendored_install":{},"hwelp_status":{},"hwelp_install":{}}' ;;
   call) case "$2" in
     start) method_start;;
     status) method_status;;

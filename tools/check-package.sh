@@ -92,4 +92,9 @@ done
 
 (cd "$work/data/usr/lib/podkop_bot" && sha256sum -c vendor.sha256)
 
+version=$(cat dist/VERSION)
+grep -Fxq "Version: $version" "$work/control/control"
+cmp "$work/data/usr/lib/podkop_bot/podkop_bot" root/usr/lib/podkop_bot/podkop_bot
+cmp "$work/data/usr/libexec/rpcd/podkop_bot" dist/root/usr/libexec/rpcd/podkop_bot
+
 echo "package contents OK"

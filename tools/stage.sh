@@ -43,6 +43,7 @@ rm -f "$OUT/root/usr/bin/podkop-bearhole-proxy"
 
 RPCD="$OUT/root/usr/libexec/rpcd/podkop_bot"
 [ -f "$RPCD" ] || { echo "required payload missing: /usr/libexec/rpcd/podkop_bot" >&2; exit 1; }
+sed -i "s/^LUCI_PACKAGE_VERSION=\"[^\"]*\"/LUCI_PACKAGE_VERSION=\"$PKG_VERSION\"/" "$RPCD"
 sed -i "s/^LUCI_APP_VERSION=\"[^\"]*\"/LUCI_APP_VERSION=\"$BASE_VERSION\"/" "$RPCD"
 RPC_VERSION="$(sed -n 's/^LUCI_APP_VERSION="\([^"]*\)".*/\1/p' "$RPCD" | head -n1)"
 [ "$RPC_VERSION" = "$BASE_VERSION" ] || { echo "failed to synchronize staged rpcd version" >&2; exit 1; }
@@ -51,6 +52,7 @@ RPC_VERSION="$(sed -n 's/^LUCI_APP_VERSION="\([^"]*\)".*/\1/p' "$RPCD" | head -n
 BOT="$OUT/root/usr/lib/podkop_bot/podkop_bot"
 [ -f "$BOT" ] || { echo "required payload missing: /usr/lib/podkop_bot/podkop_bot" >&2; exit 1; }
 sh -n "$BOT"
+[ "$(sed -n 's/^BOT_VERSION="\([^"]*\)".*/\1/p' "$BOT" | head -n1)" = "$BASE_VERSION" ] || { echo "vendored bot version does not match $BASE_VERSION" >&2; exit 1; }
 (
     cd "$OUT/root/usr/lib/podkop_bot"
     sha256sum -c vendor.sha256

@@ -1,10 +1,10 @@
 <div align="center">
 
-# 🐻 Podkop BearGuard 0.20.2-r3
+# 🐻 Podkop BearGuard 0.20.3-r1
 
 **LuCI-комплекс для управления podkop_bot, Podkop/Forkop, Tailscale/tsnet, WARP, аварийным транспортом и диагностикой OpenWrt**
 
-`Podkop BearGuard` · package: `luci-app-podkop-bot` · `0.20.2-r3` · OpenWrt · LuCI · opkg / apk
+`Podkop BearGuard` · package: `luci-app-podkop-bot` · `0.20.3-r1` · OpenWrt · LuCI · opkg / apk
 
 [![Release](https://img.shields.io/github/v/release/Medvedolog/luci-app-podkop-bearguard?style=flat-square&label=release&color=0969da)](https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/Medvedolog/luci-app-podkop-bearguard/ci.yml?branch=main&style=flat-square&label=build)](https://github.com/Medvedolog/luci-app-podkop-bearguard/actions/workflows/ci.yml)
@@ -21,7 +21,7 @@
 
 ---
 
-> **[BearGuard 0.20.2-r3](https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/tag/0.20.2-r3)** — текущий стабильный пакет. Доступен через «Обновление» в LuCI и через `bearguard-install.sh`. Включает исправления для Forkop 2 и Podkop Experimental, определение состояния движка и защиту диагностического архива. Результаты CI не заменяют проверку на роутере.
+> **[BearGuard 0.20.3-r1](https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/tag/0.20.3-r1)** — текущий стабильный пакет. Доступен через «Обновление» в LuCI и через `bearguard-install.sh`. Для отдельного Telegram-бота см. [podkop_bot v0.20.3](https://github.com/Medvedolog/podkop_bot/releases/tag/v0.20.3). В этом выпуске уточнены чтение правил Forkop 2 и Podkop Experimental, отображение полной версии и проверка доступности обновлений ядра. Результаты CI не заменяют проверку на роутере.
 
 ### Как проверяется sing-box
 
@@ -244,14 +244,14 @@ Bearhole не ведёт отдельный список прокси. Он со
 **OpenWrt 25.12 и новее (apk):**
 
 ```sh
-wget -O /tmp/bearguard.apk https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/download/0.20.2-r3/luci-app-podkop-bot-0.20.2-r3.apk
+wget -O /tmp/bearguard.apk https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/download/0.20.3-r1/luci-app-podkop-bot-0.20.3-r1.apk
 apk update && apk add --allow-untrusted /tmp/bearguard.apk
 ```
 
 **OpenWrt 24.10 и старее (opkg):**
 
 ```sh
-wget -O /tmp/bearguard.ipk https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/download/0.20.2-r3/luci-app-podkop-bot_0.20.2-r3_all.ipk
+wget -O /tmp/bearguard.ipk https://github.com/Medvedolog/luci-app-podkop-bearguard/releases/download/0.20.3-r1/luci-app-podkop-bot_0.20.3-r1_all.ipk
 opkg update && opkg install /tmp/bearguard.ipk
 ```
 
